@@ -431,6 +431,32 @@
     .btn-primary  { background: var(--accent2); color: #fff; }
     .btn-danger   { background: var(--conflict); color: #fff; }
     .btn-neutral  { background: #eceff1; color: var(--text); }
+    .btn-ok       { background: var(--ok); color: #fff; }
+    .btn:disabled { opacity: .4; cursor: default; }
+
+    /* ── Copy / paste ── */
+    .clip-bar {
+      display: none;
+      position: fixed;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%);
+      z-index: 900;
+      align-items: center;
+      gap: 10px;
+      max-width: calc(100vw - 32px);
+      padding: 9px 12px 9px 16px;
+      background: var(--accent);
+      color: #fff;
+      border-radius: 6px;
+      box-shadow: 0 6px 20px rgba(0,0,0,.25);
+      font-size: 13px;
+    }
+    .clip-bar.show { display: flex; }
+    .clip-label { font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; opacity: .7; }
+    .clip-title { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    body.paste-mode .cal-cell:not(.empty) { cursor: copy; }
+    body.paste-mode .cal-cell:not(.empty):hover { outline: 2px dashed var(--ok); outline-offset: -2px; }
     .btn-sm { padding: 5px 11px; font-size: 12px; }
     .btn-icon { padding: 5px 8px; font-size: 14px; }
 
@@ -710,6 +736,14 @@
   </div>
 </div>
 
+<!-- ═══════════════ CLIPBOARD BAR ═══════════════ -->
+<div class="clip-bar" id="clipBar">
+  <span class="clip-label">Copied</span>
+  <span class="clip-title" id="clipTitle"></span>
+  <button class="btn btn-ok btn-sm" id="pasteModeBtn" onclick="togglePasteMode()">Paste on click: off</button>
+  <button class="btn btn-neutral btn-sm" onclick="clearClipboard()">Clear</button>
+</div>
+
 <!-- ═══════════════ EDIT MODAL ═══════════════ -->
 <div class="modal-overlay" id="editModal">
   <div class="modal-box">
@@ -737,6 +771,7 @@
           <option value="Other">Other Screen</option>
         </select>
         <button class="btn btn-neutral btn-sm" onclick="addScreening()">+ Add Screening</button>
+        <button class="btn btn-ok btn-sm" id="pasteBtn" onclick="pasteIntoModal()" disabled>Paste</button>
       </div>
     </div>
     <div class="modal-footer">
@@ -1336,7 +1371,11 @@ function renderCalendar() {
     const cell = document.createElement('div');
     cell.className = 'cal-cell';
     cell.dataset.date = ds;
-    cell.onclick = (e) => { if (e.target.closest('[draggable]')) return; openModal(ds); };
+    cell.onclick = (e) => {
+      if (pasteMode) { pasteIntoDate(ds); return; }
+      if (e.target.closest('[draggable]')) return;
+      openModal(ds);
+    };
 
     const scrns = calendarData[ds] || [];
 
@@ -1380,7 +1419,15 @@ function renderCalendar() {
       // Store the full screening object so drop can match by identity, not fragile index
       chip.dataset.srcData = JSON.stringify(s);
       chip.addEventListener('dragstart', onChipDragStart);
-      chip.addEventListener('click', e => e.stopPropagation());
+      chip.addEventListener('click', e => { if (!pasteMode) e.stopPropagation(); });
+      // Right-click a chip to copy it, then click days to paste
+      chip.addEventListener('contextmenu', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        copyScreeningFromDate(ds, sIdx);
+        setPasteMode(true);
+      });
+      if (!s.cancelled) chip.title = 'Right-click to copy · drag to move';
       chipsWrap.appendChild(chip);
     });
 
@@ -1542,6 +1589,7 @@ function openModal(ds) {
 
   editingScreenings = JSON.parse(JSON.stringify(calendarData[ds] || []));
   renderModalScreenings();
+  renderClipBar();
   document.getElementById('editModal').classList.add('open');
 }
 
@@ -1597,6 +1645,7 @@ function renderModalScreenings() {
         <div class="screening-block-head">
           <span class="scr-num">${slotLabel(s)}</span>
           <div style="display:flex;align-items:center;gap:4px;margin-left:auto;">
+            <button class="dupe-btn" onclick="copyScreening(${idx})" title="Copy to paste on other days">&#x2398; Copy</button>
             <button class="dupe-btn" onclick="duplicateScreening(${idx})" title="Duplicate">&#x29C9; Duplicate</button>
             <button class="remove-btn" onclick="removeScreening(${idx})" title="Remove">✕</button>
           </div>
@@ -1891,6 +1940,111 @@ function removeCompFilm(idx, fi) {
   // Re-render films area
   const area = document.getElementById(`films-area-${idx}`);
   area.innerHTML = buildCompFilmsHTML(idx, editingScreenings[idx].films);
+}
+
+// ─── Copy / paste ─────────────────────────────
+let clipboardScreening = null;
+let pasteMode = false;
+
+// Keep the copy's own slot when free; otherwise try the other Early/Late slot,
+// then fall back to the next unused slot number.
+function assignFreeSlot(s, list) {
+  if (s.type === 'midnight' || s.afterHours) return s;
+  const sibs = list.filter(x => x !== s && !x.cancelled && x.cinema === s.cinema && x.type !== 'midnight' && !x.afterHours);
+  if (!sibs.length) return s;
+  const taken = n => sibs.some(x => (x.slotOrder || 1) === n);
+  const mine  = s.slotOrder || 1;
+  if (!taken(mine)) return s;
+  if (MULTI_SLOT_TYPES.has(s.type) && s.type !== 'rivolirevival') {
+    const alt = mine === 1 ? 2 : 1;
+    if (!taken(alt)) { s.slotOrder = alt; return s; }
+  }
+  s.slotOrder = Math.max(...sibs.map(x => x.slotOrder || 1)) + 1;
+  return s;
+}
+
+function freshCopy(s) {
+  const c = JSON.parse(JSON.stringify(s));
+  c.cancelled = false;      // a pasted copy is a new, active showing
+  c.cancelReason = '';
+  return c;
+}
+
+function clipSummary(s) {
+  return (programTitle(s) || '(untitled)') + '  ·  ' + cinemaPrettyName(s.cinema) + '  ·  ' + slotLabel(s);
+}
+
+function copyScreening(idx) {
+  clipboardScreening = freshCopy(editingScreenings[idx]);
+  renderClipBar();
+}
+
+function copyScreeningFromDate(ds, idx) {
+  const s = (calendarData[ds] || [])[idx];
+  if (!s) return;
+  clipboardScreening = freshCopy(s);
+  renderClipBar();
+}
+
+function clearClipboard() {
+  clipboardScreening = null;
+  setPasteMode(false);
+}
+
+function renderClipBar() {
+  const bar = document.getElementById('clipBar');
+  const pasteBtn = document.getElementById('pasteBtn');
+  if (clipboardScreening) {
+    document.getElementById('clipTitle').textContent = clipSummary(clipboardScreening);
+    bar.classList.add('show');
+    if (pasteBtn) {
+      pasteBtn.disabled = false;
+      pasteBtn.textContent = 'Paste "' + (programTitle(clipboardScreening) || 'untitled').substring(0, 24) + '"';
+    }
+  } else {
+    bar.classList.remove('show');
+    if (pasteBtn) { pasteBtn.disabled = true; pasteBtn.textContent = 'Paste'; }
+  }
+  const pmBtn = document.getElementById('pasteModeBtn');
+  if (pmBtn) pmBtn.textContent = 'Paste on click: ' + (pasteMode ? 'on' : 'off');
+}
+
+function setPasteMode(on) {
+  pasteMode = on && !!clipboardScreening;
+  document.body.classList.toggle('paste-mode', pasteMode);
+  renderClipBar();
+}
+
+function togglePasteMode() { setPasteMode(!pasteMode); }
+
+// Paste straight onto a calendar date
+function pasteIntoDate(ds) {
+  if (!clipboardScreening) return;
+  const copy = JSON.parse(JSON.stringify(clipboardScreening));
+  const list = JSON.parse(JSON.stringify(calendarData[ds] || []));
+  assignFreeSlot(copy, list);
+  list.push(copy);
+  calendarData[ds] = list;
+  save();
+  renderAll();
+  setTimeout(() => {
+    document.querySelectorAll('.cal-cell').forEach(cell => {
+      if (cell.dataset.date === ds) {
+        cell.style.outline = '2px solid var(--ok)';
+        setTimeout(() => { cell.style.outline = ''; }, 900);
+      }
+    });
+  }, 50);
+}
+
+// Paste into the day open in the editor
+function pasteIntoModal() {
+  if (!clipboardScreening) return;
+  const copy = JSON.parse(JSON.stringify(clipboardScreening));
+  assignFreeSlot(copy, editingScreenings);
+  editingScreenings.push(copy);
+  renderModalScreenings();
+  document.getElementById('screeningList').lastElementChild?.scrollIntoView({ behavior:'smooth', block:'nearest' });
 }
 
 function addScreening() {
@@ -2256,7 +2410,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.target === document.getElementById('dupeModal')) closeDupeModal();
   });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { closeModal(); closeDupeModal(); }
+    if (e.key === 'Escape') { closeModal(); closeDupeModal(); setPasteMode(false); }
   });
 
   // Firebase init
