@@ -20,6 +20,7 @@
       --rivoli:    #7b5ea7;
       --rivolirevival: #b5427a;
       --rental:    #1a6b3c;
+      --event:     #0f7c80;
       --other:     #8a6020;
       --regular:   #1a4580;
       --conflict:  #e74c3c;
@@ -188,6 +189,7 @@
     .chip.rivoli        { background: var(--rivoli); }
     .chip.rivolirevival { background: var(--rivolirevival); }
     .chip.rental     { background: var(--rental); }
+    .chip.event      { background: var(--event); }
     .chip.other      { background: var(--other); }
     .chip.conflict-chip { background: var(--conflict); }
 
@@ -361,6 +363,7 @@
     .type-select.t-rivoli        { color: var(--rivoli); }
     .type-select.t-rivolirevival { color: var(--rivolirevival); }
     .type-select.t-rental    { color: var(--rental); }
+    .type-select.t-event     { color: var(--event); }
     .type-select.t-other     { color: var(--other); }
 
     /* in-window toggle */
@@ -503,6 +506,30 @@
     .type-pill.rivoli        { background: var(--rivoli); }
     .type-pill.rivolirevival { background: var(--rivolirevival); }
     .type-pill.rental    { background: var(--rental); }
+    .type-pill.event     { background: var(--event); }
+
+    /* Rental / Event details box */
+    .event-details-area {
+      margin-top: 8px;
+      padding: 8px 10px 10px;
+      border-left: 3px solid var(--rental);
+      background: var(--surface2);
+      border-radius: 3px;
+    }
+    .event-details-area.event { border-left-color: var(--event); }
+    .event-details-area textarea {
+      width: 100%;
+      min-height: 56px;
+      padding: 7px 9px;
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      font-size: 13px;
+      font-family: inherit;
+      resize: vertical;
+    }
+    .event-details-area textarea:focus { outline: none; border-color: var(--accent2); }
+    .film-subhead { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-top: 10px; }
+    .details-sub { font-size: 11px; color: var(--muted); margin-top: 2px; white-space: pre-line; }
     .type-pill.other     { background: var(--other); }
 
     .yes-pill { background: #e8f5e9; color: #1b5e20; padding: 2px 7px; border-radius: 20px; font-size: 10px; font-weight: 700; }
@@ -645,7 +672,8 @@
           <div class="legend-item"><div class="legend-dot" style="background:var(--midnight)"></div> Midnight</div>
           <div class="legend-item"><div class="legend-dot" style="background:var(--rivoli)"></div> Rivoli</div>
           <div class="legend-item"><div class="legend-dot" style="background:var(--rivolirevival)"></div> Rivoli Revival</div>
-          <div class="legend-item"><div class="legend-dot" style="background:var(--rental)"></div> Rental/Event</div>
+          <div class="legend-item"><div class="legend-dot" style="background:var(--rental)"></div> Rental</div>
+          <div class="legend-item"><div class="legend-dot" style="background:var(--event)"></div> Event</div>
           <div class="legend-item"><div class="legend-dot" style="background:var(--other)"></div> Other</div>
           <div class="legend-item"><div class="legend-dot" style="background:var(--conflict)"></div> Conflict</div>
           <div class="legend-item"><div class="legend-dot" style="background:#9e9e9e"></div> Hidden/Cancelled</div>
@@ -760,7 +788,8 @@
           <option value="midnight">Midnight</option>
           <option value="rivoli">Rivoli</option>
           <option value="rivolirevival">Rivoli Revival</option>
-          <option value="rental">Rental/Event</option>
+          <option value="rental">Rental</option>
+          <option value="event">Event</option>
           <option value="other">Other</option>
         </select>
         <select id="newScreeningCinema">
@@ -842,7 +871,7 @@
 //  screeningObj = {
 //    cinema:           'C1' | 'C2' | 'Rivoli' | 'RivoliRevival' | 'Other',
 //    slotOrder:        number,   // 1 = Early Show, 2 = Late Show (where applicable)
-//    type:             'regular' | 'midnight' | 'rivoli' | 'rivolirevival' | 'rental' | 'other',
+//    type:             'regular' | 'midnight' | 'rivoli' | 'rivolirevival' | 'rental' | 'event' | 'other',
 //    showSlot:         'early' | 'late' | 'single'  // derived from slotOrder + cinema type
 //    afterHours:       boolean   // screening is outside regular operating hours
 //    slotStart:        string    // 'HH:MM' start time (after-hours only)
@@ -851,6 +880,8 @@
 //    isCompilation:    boolean,
 //    compilationTitle: string,   // program/block title when isCompilation = true
 //    films: [{ title: string, year: string }]  // 1+ entries
+//    eventTitle:       string    // Rental/Event only — name of the rental or event
+//    eventDetails:     string    // Rental/Event only — notes (client, contact, setup…)
 //    cancelled:        boolean   // Hidden/Cancelled — excluded from conflict checks
 //    cancelReason:     string    // explanation when cancelled = true
 //  }
@@ -866,12 +897,18 @@ const TYPE_LABELS = {
   midnight:     'Midnight',
   rivoli:       'Rivoli',
   rivolirevival:'Rivoli Revival',
-  rental:       'Rental/Event',
+  rental:       'Rental',
+  event:        'Event',
   other:        'Other'
 };
 
 // Which cinemas/types support Early + Late slots vs single only
-const MULTI_SLOT_TYPES = new Set(['regular', 'rivoli', 'rental']);
+const MULTI_SLOT_TYPES = new Set(['regular', 'rivoli', 'rental', 'event']);
+// Types that can run outside regular operating hours (with start/end times)
+const AFTER_HOURS_TYPES = new Set(['rental', 'event', 'other']);
+// Types that get their own title + details box, separate from the film details
+const EVENT_TYPES = new Set(['rental', 'event']);
+const isEventType = s => EVENT_TYPES.has(s.type);
 // Physical room groupings for conflict detection (Rivoli and RivoliRevival share a room)
 const PHYSICAL_ROOM = { C1:'C1', C2:'C2', Rivoli:'Rivoli', RivoliRevival:'Rivoli', Other:'Other' };
 
@@ -886,7 +923,7 @@ function fmtTime12(t) {
 function slotLabel(s) {
   if (!MULTI_SLOT_TYPES.has(s.type)) return 'Single';
   if (s.type === 'rivolirevival') return 'Single';
-  if ((s.type === 'rental' || s.type === 'other') && s.afterHours) {
+  if (AFTER_HOURS_TYPES.has(s.type) && s.afterHours) {
     if (s.slotStart && s.slotEnd)     return fmtTime12(s.slotStart) + '–' + fmtTime12(s.slotEnd);
     if (s.slotStart && s.slotDuration) return fmtTime12(s.slotStart) + ' (' + s.slotDuration + 'min)';
     if (s.slotStart)                   return fmtTime12(s.slotStart);
@@ -982,7 +1019,7 @@ function findConflicts(screenings) {
   // ── Type 2: after-hours time-window conflicts ──
   const afterHours = screenings.filter(s =>
     s.afterHours && s.slotStart && (s.slotEnd || s.slotDuration) &&
-    (s.type === 'rental' || s.type === 'other')
+    AFTER_HOURS_TYPES.has(s.type)
   );
 
   afterHours.forEach(ah => {
@@ -1061,9 +1098,7 @@ function dbRows() {
       const programMap = {}; // programKey -> { screenings[], programTitle, type }
 
       scrns.forEach(s => {
-        const programT = s.isCompilation
-          ? (s.compilationTitle || s.films.map(f => f.title).join(' / '))
-          : (s.films[0]?.title || '');
+        const programT = baseTitle(s);
         // Key: program title + type (a rental called "Flow" ≠ the film "Flow")
         // Cancelled showings are kept as a separate event so they're never mixed with live ones
         const key = programT + '|||' + s.type + '|||' + (s.cancelled ? 'X' : '');
@@ -1088,6 +1123,7 @@ function dbRows() {
         // Collect all locations this program plays on this date
         const locations = [...new Set(prog.screenings.map(s => cinemaPrettyName(s.cinema)))].join(', ');
         const reasons   = [...new Set(prog.screenings.map(s => (s.cancelReason || '').trim()).filter(Boolean))].join('; ');
+        const details   = [...new Set(prog.screenings.map(s => isEventType(s) ? (s.eventDetails || '').trim() : '').filter(Boolean))].join('; ');
         const status    = prog.cancelled ? 'Hidden/Cancelled' : 'Active';
 
         if (prog.isCompilation) {
@@ -1102,7 +1138,8 @@ function dbRows() {
               location:       locations,
               screening_type: type,
               status:         status,
-              cancel_reason:  reasons
+              cancel_reason:  reasons,
+              event_details:  details
             });
           });
         } else {
@@ -1117,7 +1154,8 @@ function dbRows() {
             location:       locations,
             screening_type: type,
             status:         status,
-            cancel_reason:  reasons
+            cancel_reason:  reasons,
+            event_details:  details
           });
         }
         eventId++;
@@ -1176,7 +1214,7 @@ function renderDbTable() {
       const years      = [...new Set(r.years.filter(Boolean))].join(' // ');
       return '<tr>'
         + '<td style="font-weight:700;color:var(--accent2)">' + r.event_id + '</td>'
-        + '<td><em>' + r.program_title + '</em></td>'
+        + '<td><em>' + esc(r.program_title) + '</em>' + (r.event_details ? '<div class="details-sub">' + esc(r.event_details) + '</div>' : '') + '</td>'
         + '<td>' + filmTitles + '</td>'
         + '<td>' + years + '</td>'
         + '<td>' + r.date + '</td>'
@@ -1209,7 +1247,7 @@ function renderDbTable() {
       return '<tr style="' + borderTop + '">'
         + '<td style="font-weight:700;color:var(--accent2)">' + r.event_id + '</td>'
         + '<td style="text-align:center;color:var(--muted)">' + r.screening_id + '</td>'
-        + '<td><em>' + r.program_title + '</em></td>'
+        + '<td><em>' + esc(r.program_title) + '</em>' + (r.event_details ? '<div class="details-sub">' + esc(r.event_details) + '</div>' : '') + '</td>'
         + '<td>' + r.film_title + '</td>'
         + '<td>' + r.year + '</td>'
         + '<td>' + r.date + '</td>'
@@ -1237,19 +1275,19 @@ function exportDbCSV() {
         if (r.year)       eventMap[r.event_id].years.push(r.year);
       }
     });
-    let csv = 'Event ID,Program Title,Film Title(s),Year(s),Date,Location,Screening Type,Status,Cancellation Reason\n';
+    let csv = 'Event ID,Program Title,Film Title(s),Year(s),Date,Location,Screening Type,Rental/Event Details,Status,Cancellation Reason\n';
     Object.values(eventMap).forEach(r => {
       const filmTitles = r.film_titles.filter(Boolean).join(' // ');
       const years      = [...new Set(r.years.filter(Boolean))].join(' // ');
       csv += [r.event_id, q(r.program_title), q(filmTitles), q(years),
-              r.date, q(r.location), q(r.screening_type), q(r.status), q(r.cancel_reason)].join(',') + '\n';
+              r.date, q(r.location), q(r.screening_type), q(r.event_details), q(r.status), q(r.cancel_reason)].join(',') + '\n';
     });
     dl(csv, 'master-tracker-condensed.csv', 'text/csv');
   } else {
-    let csv = 'Event ID,Screening ID,Program Title,Film Title,Year,Date,Location,Screening Type,Status,Cancellation Reason\n';
+    let csv = 'Event ID,Screening ID,Program Title,Film Title,Year,Date,Location,Screening Type,Rental/Event Details,Status,Cancellation Reason\n';
     rows.forEach(r => {
       csv += [r.event_id, r.screening_id, q(r.program_title), q(r.film_title),
-              r.year, r.date, q(r.location), q(r.screening_type), q(r.status), q(r.cancel_reason)].join(',') + '\n';
+              r.year, r.date, q(r.location), q(r.screening_type), q(r.event_details), q(r.status), q(r.cancel_reason)].join(',') + '\n';
     });
     dl(csv, 'master-tracker.csv', 'text/csv');
   }
@@ -1403,9 +1441,7 @@ function renderCalendar() {
     chipsWrap.className = 'cal-chips';
 
     scrns.forEach((s, sIdx) => {
-      const displayTitle = s.isCompilation && s.compilationTitle
-        ? s.compilationTitle
-        : (s.films[0]?.title || '(untitled)');
+      const displayTitle = baseTitle(s) || '(untitled)';
       const afterTag = (s.afterHours || s.type === 'midnight') ? ' ★' : '';
       const slotTag = s.type !== 'midnight' ? ' ' + slotLabel(s) : ' After Hours';
       const label = '[' + s.cinema + ' ' + slotTag.trim() + afterTag + '] ' + displayTitle.substring(0, 18);
@@ -1444,7 +1480,16 @@ function renderCalendar() {
 // ─── Table renders ───────────────────────────
 
 // Derive the display program title for a screening
+// Title without year: rental/event title, else block title, else film title
+function baseTitle(s) {
+  if (isEventType(s) && (s.eventTitle || '').trim()) return s.eventTitle.trim();
+  return s.isCompilation
+    ? (s.compilationTitle || s.films.map(f => f.title).join(' / '))
+    : (s.films[0]?.title || '');
+}
+
 function programTitle(s) {
+  if (isEventType(s) && (s.eventTitle || '').trim()) return s.eventTitle.trim();
   if (s.isCompilation) {
     return s.compilationTitle || s.films.map(f => f.title).join(' / ');
   }
@@ -1500,12 +1545,10 @@ function renderScreeningsTable() {
       if (!match) {
         html += '<td></td>';
       } else {
-        const pt = match.isCompilation
-          ? (match.compilationTitle || match.films.map(f => f.title).join(' / '))
-          : (match.films[0]?.title || '');
+        const pt = esc(baseTitle(match));
         const pill = match.type !== 'regular' ? ' <span class="type-pill ' + match.type + '">' + TYPE_LABELS[match.type] + '</span>' : '';
         const afterTag = match.afterHours ? ' <span class="conflict-pill">After Hours</span>' : '';
-        const ptHtml = pt ? (match.isCompilation ? '<em>' + pt + '</em>' : pt) : '';
+        const ptHtml = pt ? (match.isCompilation && !(isEventType(match) && match.eventTitle) ? '<em>' + pt + '</em>' : pt) : '';
         const cancelTag = match.cancelled
           ? ' <span class="cancelled-pill" title="' + esc(match.cancelReason || '') + '">Hidden/Cancelled</span>'
           : '';
@@ -1661,7 +1704,7 @@ function renderModalScreenings() {
                 ).join('')}
               </select>
             </div>
-            <div id="showslot-wrap-${idx}" ${(s.afterHours && (s.type==='rental'||s.type==='other')) ? 'style="display:none"' : ''}>
+            <div id="showslot-wrap-${idx}" ${(s.afterHours && AFTER_HOURS_TYPES.has(s.type)) ? 'style="display:none"' : ''}>
               <label class="field-label">Show Slot</label>
               ${MULTI_SLOT_TYPES.has(s.type) && s.type !== 'rivolirevival' ? `
               <select id="showslot-${idx}" onchange="updateSlotOrder(${idx}, this.value)">
@@ -1674,8 +1717,20 @@ function renderModalScreenings() {
             </div>
           </div>
 
-          <!-- After-hours ticker + time fields: only for Rental/Event and Other -->
-          ${(s.type === 'rental' || s.type === 'other') ? `
+          <!-- Rental / Event title + details (separate from film details) -->
+          ${isEventType(s) ? `
+          <div class="event-details-area ${s.type}">
+            <label class="field-label">${TYPE_LABELS[s.type]} Title</label>
+            <input type="text" placeholder="${s.type === 'rental' ? 'e.g. Smith Wedding Screening, Acme Corp Private Rental…' : 'e.g. Halloween Costume Party, Director Q&amp;A…'}"
+              value="${esc(s.eventTitle||'')}"
+              oninput="updateScreeningField(${idx},'eventTitle',this.value)">
+            <label class="field-label" style="margin-top:6px">${TYPE_LABELS[s.type]} Details</label>
+            <textarea placeholder="Client / organizer, contact, setup needs, notes…"
+              oninput="updateScreeningField(${idx},'eventDetails',this.value)">${esc(s.eventDetails||'')}</textarea>
+          </div>` : ''}
+
+          <!-- After-hours ticker + time fields: only for Rental, Event and Other -->
+          ${AFTER_HOURS_TYPES.has(s.type) ? `
           <div class="comp-toggle-row">
             <input type="checkbox" id="afterhours-${idx}" ${s.afterHours?'checked':''}
               onchange="updateScreeningField(${idx},'afterHours',this.checked);toggleAfterHoursSlot(${idx},this.checked)">
@@ -1736,6 +1791,7 @@ function renderModalScreenings() {
           </div>
 
           <!-- Films area -->
+          ${isEventType(s) ? '<div class="film-subhead">Film details <span style="font-weight:400;text-transform:none">(optional — if a film is shown)</span></div>' : ''}
           <div id="films-area-${idx}">
             ${isComp ? buildCompFilmsHTML(idx, s.films) : buildSingleFilmHTML(idx, s.films[0]||{title:'',year:''})}
           </div>
@@ -1815,7 +1871,11 @@ function updateTypeColor(sel) {
 
 function updateScreeningField(idx, field, value) {
   editingScreenings[idx][field] = value;
-  if (field === 'type') updateConflictSummary();
+  if (field === 'type') {
+    const s = editingScreenings[idx];
+    if (!AFTER_HOURS_TYPES.has(value)) s.afterHours = false;
+    renderModalScreenings();   // show/hide Rental/Event details, after-hours and slot fields
+  }
 }
 
 function updateFilm(idx, fi, field, value) {
@@ -2242,7 +2302,8 @@ function updateConflictSummary() {
 function saveDay() {
   // Strip empty screenings (no film title and not special)
   const cleaned = editingScreenings.filter(s =>
-    s.films.some(f => f.title && f.title.trim() !== '')
+    s.films.some(f => f.title && f.title.trim() !== '') ||
+    (isEventType(s) && (s.eventTitle || '').trim() !== '')
   );
   if (cleaned.length > 0) {
     calendarData[editingDate] = cleaned;
@@ -2296,6 +2357,8 @@ function flatRows() {
           slot_duration: s.slotDuration || '',
           is_compilation: s.isCompilation,
           compilation_title: programTitle(s),
+          event_title: isEventType(s) ? (s.eventTitle || '') : '',
+          event_details: isEventType(s) ? (s.eventDetails || '') : '',
           cancelled: !!s.cancelled,
           cancel_reason: s.cancelReason || ''
         };
@@ -2336,9 +2399,7 @@ function exportScreeningsCSV() {
     const cells = COLS.map(col => {
       const s = scrns.find(x => col.match(x) && !x.cancelled) || scrns.find(col.match);
       if (!s) return '""';
-      const title = s.isCompilation
-        ? (s.compilationTitle || s.films.map(f => f.title).join(' / '))
-        : (s.films[0]?.title || '');
+      const title = baseTitle(s);
       return q(s.cancelled ? '[CANCELLED] ' + title : title);
     });
     csv += [q(ds), q(dow), ...cells].join(',') + '\n';
